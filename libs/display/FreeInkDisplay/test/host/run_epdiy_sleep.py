@@ -14,9 +14,12 @@ code=r"""
 #include <cstdio>
 #include <string>
 using EpdWaveform=int;
+enum class RefreshMode {Full,Half,Fast};
 static int g_hl,MY_WAVEFORM,fastWave,shortDWave;
 static int lastMode;
 static bool g_started=true,g_glassMatchesFront=true,g_resyncPending,g_deepInk,powerGood=true;
+static bool g_firstFrameAllPixels,g_grayApprox,g_tuned;
+constexpr uint32_t kLargeChangeDivisor = 4;
 static std::string calls;
 static const EpdWaveform* selected;
 enum EpdDrawError {EPD_DRAW_SUCCESS=0, EPD_DRAW_EMPTY_LINE_QUEUE=1, FAILED=2};
@@ -37,6 +40,20 @@ static EpdDrawError epd_hl_update_screen(int*,int mode,int){calls+='D';lastMode=
 static EpdDrawError epd_hl_update_screen_from_white(int*,int,int){assert(selected==&MY_WAVEFORM);calls+='R';return drawError;}
 static EpdDrawError epd_clear_checked(){calls+='C';return clearError;}
 static int epd_last_leading_skip(){return 0;}
+// FreeRTOS stubs: the pass task never runs on the host, and deepSleep's
+// waitPass() drains nothing (no pass is ever in flight in this test).
+using TaskHandle_t=void*; using SemaphoreHandle_t=void*; using BaseType_t=int; using UBaseType_t=unsigned;
+#define pdTRUE 1
+#define pdPASS 1
+#define portMAX_DELAY 0
+#define pdMS_TO_TICKS(x) (x)
+static SemaphoreHandle_t xSemaphoreCreateBinary(){return (void*)1;}
+static void vSemaphoreDelete(SemaphoreHandle_t){}
+static BaseType_t xSemaphoreTake(SemaphoreHandle_t,int){return 1;}
+static void xSemaphoreGive(SemaphoreHandle_t){}
+static void xTaskNotifyGive(TaskHandle_t){}
+static int ulTaskNotifyTake(int,int){return 0;}
+static BaseType_t xTaskCreatePinnedToCore(void(*)(void*),const char*,int,void*,UBaseType_t,TaskHandle_t*,UBaseType_t){return 1;}
 struct EpdBus {};
 struct EpdiyDriver {void deepSleep(EpdBus&);};
 """+s[a:b]+s[c:d]+r"""
