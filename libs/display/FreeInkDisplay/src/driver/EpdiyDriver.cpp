@@ -132,6 +132,11 @@ bool overlayGray() {
 // at 22/40/62/86% of the way from black to the paper).
 constexpr uint8_t kInkLevel[16] = {15, 13, 10, 9, 8, 8, 7, 6, 6, 5, 4, 4, 3, 2, 1, 0};
 
+// Changed 8-pixel groups at or below this fraction of the panel take the DU
+// small-change pass; larger changes keep the whole-panel passes, where DU
+// left ghosts.
+constexpr uint32_t kLargeChangeDivisor = 4;
+
 // 16-level images are drawn with the calibration table (setGray16Levels),
 // built from these numbers.
 bool g_tuned = false;
@@ -148,6 +153,7 @@ enum class Draw : uint8_t {
   Clean,        // black/white clear cycles, then every pixel from white (vendor's deep clean)
   Tuned,        // calibration table: changed pixels cleared to white, then driven to their level
   TunedClean,   // clear cycles, then every pixel from white with the calibration table
+  Du,           // changed pixels driven straight to black/white: a few frames, grey lands as its nearest tone
 };
 
 void drawFront(Draw how) {
@@ -162,7 +168,12 @@ void drawFront(Draw how) {
   const int temperature = static_cast<int>(epd_ambient_temperature());
   // The trimmed table reinforces same-color endpoints; cleanup keeps the full erase/redraw table.
   const EpdWaveform* fast = my_waveform_fast();
-  const EpdWaveform* waveform = how == Draw::Gc16Reinforced && fast ? fast : &MY_WAVEFORM;
+  // The stock DU mode sweeps 20 phases (~420 ms measured); the short DU table
+  // drives the same black/white endpoints in 8, which interactive edits need.
+  const EpdWaveform* shortDu = my_waveform_short_du();
+  const EpdWaveform* waveform = how == Draw::Du && shortDu
+                                     ? shortDu
+                                     : how == Draw::Gc16Reinforced && fast ? fast : &MY_WAVEFORM;
 #ifdef MY_WAVEFORM_HAS_TUNED
   if ((how == Draw::Tuned || how == Draw::TunedClean) && my_waveform_tuned()) waveform = my_waveform_tuned();
 #endif
@@ -175,6 +186,8 @@ void drawFront(Draw how) {
         const enum EpdDrawError cleared = epd_clear_checked();
         return cleared == EPD_DRAW_SUCCESS ? epd_hl_update_screen_from_white(&g_hl, MODE_GC16, temperature) : cleared;
       }
+      case Draw::Du:
+        return epd_hl_update_screen(&g_hl, MODE_DU, temperature);
       case Draw::Gc16Reinforced:
         // Only the trimmed table has gentle diagonals; retain differential fallback on allocation failure.
         return fast ? epd_hl_update_screen_full(&g_hl, MODE_GC16, temperature)
@@ -201,11 +214,12 @@ void drawFront(Draw how) {
   // Leaving the TPS65185 rails up between frames holds VCOM on the glass, which
   // EPDiy advises against, so they are dropped after every frame.
   epd_poweroff();
-  static const char* const kDrawNames[] = {"GC16 reinforced", "GC16 all", "clean", "tuned", "tuned clean"};
+  static const char* const kDrawNames[] = {"GC16 reinforced", "GC16 all", "clean", "tuned", "tuned clean", "DU"};
+  const char* waveName = how == Draw::Du ? "short" : how == Draw::Gc16Reinforced && fast ? "trimmed" : "full";
   LOG_INF(TAG, "%s frame: %lld ms waveform=%s skipped=%d result=0x%x",
           kDrawNames[static_cast<uint8_t>(how)],
           static_cast<long long>((esp_timer_get_time() - startUs) / 1000),
-          how == Draw::Gc16Reinforced && fast ? "trimmed" : "full", epd_last_leading_skip(),
+          waveName, epd_last_leading_skip(),
           static_cast<unsigned>(err));
   g_glassMatchesFront = err == EPD_DRAW_SUCCESS;
   if (err == EPD_DRAW_SUCCESS) g_deepInk = how == Draw::Gc16All || how == Draw::Clean;
@@ -282,6 +296,10 @@ void EpdiyDriver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, R
     g_firstFrameAllPixels = false;
   } else if (how == Draw::Gc16Reinforced && changed == 0 && g_glassMatchesFront) {
     return;  // nothing to drive; skip the TPS65185 power-up
+  } else if (how == Draw::Gc16Reinforced && changed <= geometry().bufferSize / kLargeChangeDivisor) {
+    // A keypress or a list move changes a sliver of the screen; DU drives
+    // those pixels in a few frames instead of sweeping the whole panel.
+    how = Draw::Du;
   }
 
   drawFront(how);
@@ -414,6 +432,11 @@ bool EpdiyDriver::displayGray16Image(EpdBus& bus, const uint8_t* levels, bool tu
     how = Draw::TunedClean;
   } else if (fast && changed == 0 && g_glassMatchesFront) {
     return true;  // already on the glass
+  } else if (fast && changed <= total / kLargeChangeDivisor) {
+    // Same small-change rule as display(): interactive edits take DU on the
+    // changed pixels, and the grey edges of those pixels land as their nearest
+    // tone until the next whole-panel pass redraws them.
+    how = Draw::Du;
   }
   drawFront(how);
   return g_glassMatchesFront;
