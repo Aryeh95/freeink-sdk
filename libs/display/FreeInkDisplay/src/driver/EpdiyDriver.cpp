@@ -359,7 +359,7 @@ bool drawFront(Draw how, const bool grayApprox = false) {
 // waveform to this pinned worker, so the UI loop keeps polling input while the
 // panel scans; displayFinish() drains the flight. The facade serializes
 // display calls, so this task's queue has a single producer.
-constexpr int kPassStackSize = 6144;
+constexpr int kPassStackSize = 4096;
 constexpr int kPassTimeoutMs = 10000;
 TaskHandle_t g_passTask = nullptr;
 SemaphoreHandle_t g_passDone = nullptr;
