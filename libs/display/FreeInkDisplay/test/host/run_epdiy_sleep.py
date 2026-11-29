@@ -14,6 +14,8 @@ code=r"""
 #include <cstdio>
 #include <string>
 using EpdWaveform=int;
+// The sliced namespace block references the epdiy geometry rect.
+struct EpdRect { int x; int y; int width; int height; };
 enum class RefreshMode {Full,Half,Fast};
 static int g_hl,MY_WAVEFORM,fastWave,shortDWave;
 static int lastMode;
@@ -38,6 +40,7 @@ static void epd_hl_waveform(int*,const EpdWaveform* wave){selected=wave;}
 static EpdDrawError epd_hl_update_screen_full(int*,int,int){calls+='D';return drawError;}
 static EpdDrawError epd_hl_update_screen(int*,int mode,int){calls+='D';lastMode=mode;return drawError;}
 static EpdDrawError epd_hl_update_screen_from_white(int*,int,int){assert(selected==&MY_WAVEFORM);calls+='R';return drawError;}
+static EpdDrawError epd_hl_update_window(int*,int mode,int,EpdRect){calls+='W';lastMode=mode;return drawError;}
 static EpdDrawError epd_clear_checked(){calls+='C';return clearError;}
 static int epd_last_leading_skip(){return 0;}
 // FreeRTOS stubs: the pass task never runs on the host, and deepSleep's
